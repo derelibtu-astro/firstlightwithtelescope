@@ -1,0 +1,801 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Astro Preview Integrate — Registration + Integration (Preview) + Full FITS Export</title>
+  <style>
+    :root { --bg:#0b0c10; --card:#14161d; --muted:#9aa3b2; --text:#e8edf6; --line:#262a36; }
+    body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); }
+    .wrap{ max-width:1400px; margin:18px auto; padding:0 14px; display:grid; gap:14px; grid-template-columns:1fr; }
+    @media(min-width:980px){ .wrap{ grid-template-columns:560px 1fr; align-items:start; } }
+    .card{ background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+    h1{ font-size:16px; margin:0 0 6px; }
+    .sub{ color:var(--muted); font-size:13px; line-height:1.35; margin:0 0 12px; }
+    label{ display:block; font-size:12px; color:var(--muted); margin:10px 0 6px; }
+    input, select, button {
+      width:100%; box-sizing:border-box; border-radius:12px; border:1px solid var(--line);
+      background:#0f1117; color:var(--text); padding:10px 12px; font-size:14px;
+    }
+    button{ cursor:pointer; border:1px solid #2a3150; background:linear-gradient(180deg,#1b2450,#12183a); }
+    button:disabled{ opacity:.6; cursor:not-allowed; }
+    .row{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .row3{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+    .divider{ height:1px; background:var(--line); margin:12px 0; }
+    .status{ margin-top:10px; font-size:13px; color:var(--muted); white-space:pre-wrap; }
+    .err{ color:#ff8a8a; } .ok{ color:#9cffc7; } .warn{ color:#ffcf7a; }
+    .viewer{ display:flex; flex-direction:column; gap:12px; }
+    .toolbar{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .toolbar button{ width:auto; padding:10px 12px; }
+    .pill{ font-size:12px; color:var(--muted); border:1px solid var(--line); padding:6px 10px; border-radius:999px; }
+    .canvasWrap{
+      background:#0f1117; border:1px dashed #2a2f40; border-radius:16px; padding:12px;
+      display:flex; align-items:center; justify-content:center; min-height:680px; overflow:auto;
+    }
+    canvas{ border-radius:12px; border:1px solid var(--line); max-width:100%; height:auto; }
+    .progWrap{ margin-top:10px; }
+    .progBar{ height:10px; width:100%; border-radius:999px; background:#0f1117; border:1px solid var(--line); overflow:hidden; }
+    .progFill{ height:100%; width:0%; background:linear-gradient(90deg,#2a4bd7,#20c997); }
+    .progText{ margin-top:6px; font-size:12px; color:var(--muted); }
+    .tiny{ font-size:12px; color:var(--muted); }
+    code{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Astro Preview Integrate</h1>
+    <p class="sub">
+      Tarayıcıda sadece: <b>Registration (shift) + Integration (preview)</b>.
+      <br>Çıktı: <b>Full-res linear FITS (float32)</b> export → PixInsight’te gerçek post.
+    </p>
+
+    <label>FITS dosyaları (2+)</label>
+    <input id="fitsFiles" type="file" multiple accept=".fits,.fit,application/fits" />
+
+    <div class="row">
+      <div>
+        <label>Kamera preset</label>
+        <select id="camera">
+          <option value="auto" selected>Auto</option>
+          <option value="asi2600mc">ZWO ASI2600MC (RGGB)</option>
+          <option value="asi533mc">ZWO ASI533MC (RGGB)</option>
+        </select>
+      </div>
+      <div>
+        <label>Debayer</label>
+        <select id="debayer">
+          <option value="auto" selected>Auto (header + preset)</option>
+          <option value="RGGB">RGGB</option>
+          <option value="BGGR">BGGR</option>
+          <option value="GRBG">GRBG</option>
+          <option value="GBRG">GBRG</option>
+          <option value="off">Kapalı (mono)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row3">
+      <div>
+        <label>Preview scale</label>
+        <select id="previewScale">
+          <option value="2">1/2</option>
+          <option value="4" selected>1/4</option>
+          <option value="8">1/8 (ultra hızlı)</option>
+        </select>
+      </div>
+      <div>
+        <label>Registration</label>
+        <select id="align">
+          <option value="on" selected>Açık (NCC shift)</option>
+          <option value="off">Kapalı</option>
+        </select>
+      </div>
+      <div>
+        <label>Integration</label>
+        <select id="method">
+          <option value="mean" selected>Mean</option>
+          <option value="median">Median</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>NCC search window (preview px)</label>
+        <select id="maxShift">
+          <option value="8">±8</option>
+          <option value="12" selected>±12</option>
+          <option value="16">±16</option>
+          <option value="24">±24</option>
+        </select>
+      </div>
+      <div>
+        <label>Preview stretch</label>
+        <select id="stretch">
+          <option value="asinh" selected>Asinh</option>
+          <option value="linear">Linear</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row">
+      <button id="btnPreview" disabled>Preview Stack (Hızlı)</button>
+      <button id="btnExport" disabled>Full-res Export (FITS)</button>
+    </div>
+
+    <div class="progWrap">
+      <div class="progBar"><div class="progFill" id="pf"></div></div>
+      <div class="progText" id="pt">0%</div>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <p class="tiny" style="margin-top:10px;">
+      Lokal test: <code>python3 -m http.server 8000</code> → <code>http://localhost:8000</code><br>
+      Not: Export edilen FITS <b>linear float32</b> gelir. PixInsight’te HistogramTransformation / Curves vs ile post yaparsın.
+    </p>
+  </div>
+
+  <div class="card viewer">
+    <div class="toolbar">
+      <span class="pill" id="pill">Hazır</span>
+      <button id="btnPng" disabled>Preview PNG İndir</button>
+    </div>
+    <div class="canvasWrap"><canvas id="cv"></canvas></div>
+    <div class="tiny" id="meta"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+
+  const fitsFiles = $("fitsFiles");
+  const cameraEl = $("camera");
+  const debayerEl = $("debayer");
+  const previewScaleEl = $("previewScale");
+  const alignEl = $("align");
+  const methodEl = $("method");
+  const maxShiftEl = $("maxShift");
+  const stretchEl = $("stretch");
+
+  const btnPreview = $("btnPreview");
+  const btnExport  = $("btnExport");
+  const btnPng     = $("btnPng");
+
+  const statusEl = $("status");
+  const pillEl   = $("pill");
+  const metaEl   = $("meta");
+  const pf = $("pf");
+  const pt = $("pt");
+
+  const cv = $("cv");
+  const ctx = cv.getContext("2d", { willReadFrequently:true });
+
+  let parsedFrames = null; // full-res decoded frames [{R,G,B}] or mono as {R, G:null, B:null}
+  let fullW=0, fullH=0, isColor=false;
+  let lastPreviewCanvasReady = false;
+
+  const clamp01 = x => x<0?0:(x>1?1:x);
+  const setPill = (t,cls="") => { pillEl.textContent=t; pillEl.className="pill "+cls; };
+  const setStatus = (t,cls="") => { statusEl.textContent=t||""; statusEl.className="status "+cls; };
+  const setProg = (p,label="") => {
+    const v=Math.max(0,Math.min(100,p));
+    pf.style.width=v.toFixed(0)+"%";
+    pt.textContent = label ? `${v.toFixed(0)}% — ${label}` : `${v.toFixed(0)}%`;
+  };
+
+  // ---------- FITS minimal ----------
+  function readAscii(view, start, len){ let s=""; for(let i=0;i<len;i++) s+=String.fromCharCode(view.getUint8(start+i)); return s; }
+  function parseHeader(buffer){
+    const view=new DataView(buffer);
+    const cards=[]; let off=0;
+    while(true){
+      const c=readAscii(view,off,80);
+      cards.push(c); off+=80;
+      if(c.startsWith("END")) break;
+      if(off+80>buffer.byteLength) throw new Error("FITS header END bulunamadı.");
+    }
+    const headerBytes=Math.ceil(off/2880)*2880;
+    const kv={};
+    for(const c of cards){
+      const eq=c.indexOf("=");
+      if(eq>0){
+        const key=c.slice(0,eq).trim();
+        let val=c.slice(eq+1).split("/")[0].trim();
+        if(val.startsWith("'")&&val.endsWith("'")) val=val.slice(1,-1);
+        kv[key]=val;
+      }
+    }
+    return {kv, headerBytes};
+  }
+  function parseNumber(x){ if(x==null) return null; const t=String(x).trim(); if(!t) return null; const n=Number(t); return Number.isFinite(n)?n:null; }
+  function bytesPerSample(bitpix){
+    if(bitpix===16) return 2;
+    if(bitpix===32||bitpix===-32) return 4;
+    if(bitpix===-64) return 8;
+    throw new Error("BITPIX desteklenmiyor: "+bitpix);
+  }
+  function readSample(view, off, bitpix){
+    if(bitpix===16) return view.getInt16(off,false);
+    if(bitpix===32) return view.getInt32(off,false);
+    if(bitpix===-32) return view.getFloat32(off,false);
+    if(bitpix===-64) return view.getFloat64(off,false);
+    throw new Error("BITPIX desteklenmiyor: "+bitpix);
+  }
+  function normBayer(p){
+    if(!p) return null;
+    p=String(p).trim().toUpperCase();
+    const m=p.match(/(RGGB|BGGR|GRBG|GBRG)/);
+    return m?m[1]:null;
+  }
+  function fitsRead(buffer){
+    const {kv, headerBytes}=parseHeader(buffer);
+    const bitpix=parseNumber(kv.BITPIX);
+    const naxis=parseNumber(kv.NAXIS);
+    const naxis1=parseNumber(kv.NAXIS1);
+    const naxis2=parseNumber(kv.NAXIS2);
+    const naxis3=parseNumber(kv.NAXIS3);
+    if(!bitpix||!naxis||!naxis1||!naxis2) throw new Error("FITS anahtarları eksik.");
+    const w=naxis1, h=naxis2, count=w*h;
+    const bscale=parseNumber(kv.BSCALE)??1.0;
+    const bzero=parseNumber(kv.BZERO)??0.0;
+    const bps=bytesPerSample(bitpix);
+    const view=new DataView(buffer, headerBytes);
+
+    // RGB cube (3 planes) assumed RGB order
+    if(naxis===3 && naxis3===3){
+      const planeBytes=count*bps;
+      const R=new Float32Array(count), G=new Float32Array(count), B=new Float32Array(count);
+      for(let i=0;i<count;i++){
+        R[i]=readSample(view, i*bps, bitpix)*bscale+bzero;
+        G[i]=readSample(view, planeBytes+i*bps, bitpix)*bscale+bzero;
+        B[i]=readSample(view, 2*planeBytes+i*bps, bitpix)*bscale+bzero;
+      }
+      return {w,h,mode:"rgbcube",R,G,B,bayer:null,header:kv};
+    }
+
+    const mono=new Float32Array(count);
+    for(let i=0;i<count;i++) mono[i]=readSample(view, i*bps, bitpix)*bscale+bzero;
+    const bayer=normBayer(kv.BAYERPAT || kv.BAYER || kv.BAYERPATTERN || kv.BAYERPATN);
+    return {w,h,mode:"mono",mono,bayer,header:kv};
+  }
+
+  // ---------- Debayer (bilinear, correct Gr/Gb) ----------
+  function greenType(x,y,pattern){
+    const xe=x&1, ye=y&1;
+    if(pattern==="RGGB") return (ye===0 && xe===1) ? "Gr" : "Gb";
+    if(pattern==="BGGR") return (ye===0 && xe===1) ? "Gb" : "Gr";
+    if(pattern==="GRBG") return (ye===0 && xe===0) ? "Gr" : "Gb";
+    return (ye===0 && xe===0) ? "Gb" : "Gr"; // GBRG
+  }
+  function colorAt(x,y,pattern){
+    const xe=x&1, ye=y&1;
+    if(pattern==="RGGB"){
+      if(ye===0 && xe===0) return "R";
+      if(ye===0 && xe===1) return "G";
+      if(ye===1 && xe===0) return "G";
+      return "B";
+    }
+    if(pattern==="BGGR"){
+      if(ye===0 && xe===0) return "B";
+      if(ye===0 && xe===1) return "G";
+      if(ye===1 && xe===0) return "G";
+      return "R";
+    }
+    if(pattern==="GRBG"){
+      if(ye===0 && xe===0) return "G";
+      if(ye===0 && xe===1) return "R";
+      if(ye===1 && xe===0) return "B";
+      return "G";
+    }
+    // GBRG
+    if(ye===0 && xe===0) return "G";
+    if(ye===0 && xe===1) return "B";
+    if(ye===1 && xe===0) return "R";
+    return "G";
+  }
+  function debayerBilinear(mono,w,h,pattern){
+    const R=new Float32Array(w*h), G=new Float32Array(w*h), B=new Float32Array(w*h);
+    const safe=(x,y)=>mono[Math.max(0,Math.min(h-1,y))*w + Math.max(0,Math.min(w-1,x))];
+
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        const i=y*w+x;
+        const c=colorAt(x,y,pattern);
+        const v=mono[i];
+        if(c==="R"){
+          R[i]=v;
+          G[i]=(safe(x-1,y)+safe(x+1,y)+safe(x,y-1)+safe(x,y+1))/4;
+          B[i]=(safe(x-1,y-1)+safe(x+1,y-1)+safe(x-1,y+1)+safe(x+1,y+1))/4;
+        } else if(c==="B"){
+          B[i]=v;
+          G[i]=(safe(x-1,y)+safe(x+1,y)+safe(x,y-1)+safe(x,y+1))/4;
+          R[i]=(safe(x-1,y-1)+safe(x+1,y-1)+safe(x-1,y+1)+safe(x+1,y+1))/4;
+        } else { // G
+          G[i]=v;
+          const gt=greenType(x,y,pattern);
+          if(gt==="Gr"){
+            R[i]=(safe(x-1,y)+safe(x+1,y))/2;
+            B[i]=(safe(x,y-1)+safe(x,y+1))/2;
+          } else {
+            B[i]=(safe(x-1,y)+safe(x+1,y))/2;
+            R[i]=(safe(x,y-1)+safe(x,y+1))/2;
+          }
+        }
+      }
+    }
+    return {R,G,B};
+  }
+
+  function cameraDefaultPattern(){
+    const v=cameraEl.value;
+    if(v==="asi2600mc") return "RGGB";
+    if(v==="asi533mc") return "RGGB";
+    return null;
+  }
+  function resolvePattern(headerBayer){
+    const sel=debayerEl.value;
+    if(sel==="off") return null;
+    if(sel!=="auto") return sel;
+    return headerBayer || cameraDefaultPattern();
+  }
+
+  // ---------- Downscale for preview ----------
+  function downscaleChannel(src, w, h, scale){
+    const ds=scale; // 2/4/8
+    const ww=Math.floor(w/ds), hh=Math.floor(h/ds);
+    const out=new Float32Array(ww*hh);
+    for(let y=0;y<hh;y++){
+      for(let x=0;x<ww;x++){
+        let sum=0,c=0;
+        const y0=y*ds, x0=x*ds;
+        for(let yy=0; yy<ds; yy++){
+          for(let xx=0; xx<ds; xx++){
+            sum += src[(y0+yy)*w + (x0+xx)];
+            c++;
+          }
+        }
+        out[y*ww+x]=sum/c;
+      }
+    }
+    return {arr:out, w:ww, h:hh};
+  }
+
+  // ---------- Alignment NCC shift-only (on preview) ----------
+  function downsampleLuma(R,G,B,w,h){
+    const out=new Float32Array(w*h);
+    if(G && B){
+      for(let i=0;i<out.length;i++) out[i]=0.2126*R[i]+0.7152*G[i]+0.0722*B[i];
+    } else {
+      for(let i=0;i<out.length;i++) out[i]=R[i];
+    }
+    return out;
+  }
+  function findShiftNCC(ref,cur,w,h,maxShift){
+    let rm=0,cm=0;
+    for(let i=0;i<ref.length;i++){ rm+=ref[i]; cm+=cur[i]; }
+    rm/=ref.length; cm/=cur.length;
+
+    let bestDx=0,bestDy=0,bestScore=-1e99;
+    for(let dy=-maxShift;dy<=maxShift;dy++){
+      for(let dx=-maxShift;dx<=maxShift;dx++){
+        let num=0,da=0,db=0;
+        for(let y=0;y<h;y++){
+          const yy=y+dy; if(yy<0||yy>=h) continue;
+          const rrow=y*w, crow=yy*w;
+          for(let x=0;x<w;x++){
+            const xx=x+dx; if(xx<0||xx>=w) continue;
+            const a=ref[rrow+x]-rm;
+            const b=cur[crow+xx]-cm;
+            num+=a*b; da+=a*a; db+=b*b;
+          }
+        }
+        const score=num/(Math.sqrt(da*db)+1e-9);
+        if(score>bestScore){ bestScore=score; bestDx=dx; bestDy=dy; }
+      }
+    }
+    return {dx:bestDx,dy:bestDy,score:bestScore};
+  }
+
+  // shift full-res during stack (no full copies)
+  function sampleShifted(arr,w,h,x,y,dx,dy){
+    const xx=x-dx, yy=y-dy;
+    if(xx<0||yy<0||xx>=w||yy>=h) return 0;
+    return arr[yy*w+xx];
+  }
+
+  // ---------- Integration ----------
+  function integrateMeanShifted(frames, w, h, shifts, channelGetter){
+    const out=new Float32Array(w*h);
+    const n=frames.length;
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        let sum=0;
+        for(let i=0;i<n;i++){
+          const {dx,dy}=shifts[i];
+          const arr = channelGetter(frames[i]);
+          sum += sampleShifted(arr,w,h,x,y,dx,dy);
+        }
+        out[y*w+x]=sum/n;
+      }
+    }
+    return out;
+  }
+
+  function integrateMedianShifted(frames, w, h, shifts, channelGetter){
+    const out=new Float32Array(w*h);
+    const n=frames.length;
+    const tmp=new Array(n);
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        for(let i=0;i<n;i++){
+          const {dx,dy}=shifts[i];
+          const arr=channelGetter(frames[i]);
+          tmp[i]=sampleShifted(arr,w,h,x,y,dx,dy);
+        }
+        tmp.sort((a,b)=>a-b);
+        out[y*w+x]=tmp[(n/2)|0];
+      }
+    }
+    return out;
+  }
+
+  // ---------- Preview render ----------
+  function renderPreviewRGB(R,G,B,w,h){
+    cv.width=w; cv.height=h;
+    const img=ctx.createImageData(w,h);
+    const d=img.data;
+
+    // robust normalize using percentiles on luma
+    const lum=new Float32Array(w*h);
+    for(let i=0;i<lum.length;i++) lum[i]=0.2126*R[i]+0.7152*G[i]+0.0722*B[i];
+    const p = (arr, pct) => {
+      const n=arr.length, sampleN=Math.min(160000,n), step=Math.max(1,Math.floor(n/sampleN));
+      const s=[]; for(let i=0;i<n;i+=step) s.push(arr[i]);
+      s.sort((a,b)=>a-b);
+      const idx=Math.min(s.length-1,Math.max(0,Math.floor((pct/100)*(s.length-1))));
+      return s[idx];
+    };
+    const black=p(lum,0.5), white=p(lum,99.2);
+    const den=(white-black)||1e-9;
+
+    const asinh = (x)=>{ const k=10; return Math.asinh(k*clamp01(x))/Math.asinh(k); };
+
+    for(let i=0;i<w*h;i++){
+      let r=(R[i]-black)/den;
+      let g=(G[i]-black)/den;
+      let b=(B[i]-black)/den;
+
+      r=clamp01(r); g=clamp01(g); b=clamp01(b);
+
+      if(stretchEl.value==="asinh"){ r=asinh(r); g=asinh(g); b=asinh(b); }
+
+      const j=i*4;
+      d[j]=Math.round(r*255);
+      d[j+1]=Math.round(g*255);
+      d[j+2]=Math.round(b*255);
+      d[j+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    lastPreviewCanvasReady = true;
+    btnPng.disabled = false;
+  }
+
+  function renderPreviewMono(L,w,h){
+    cv.width=w; cv.height=h;
+    const img=ctx.createImageData(w,h);
+    const d=img.data;
+
+    const p = (arr, pct) => {
+      const n=arr.length, sampleN=Math.min(160000,n), step=Math.max(1,Math.floor(n/sampleN));
+      const s=[]; for(let i=0;i<n;i+=step) s.push(arr[i]);
+      s.sort((a,b)=>a-b);
+      const idx=Math.min(s.length-1,Math.max(0,Math.floor((pct/100)*(s.length-1))));
+      return s[idx];
+    };
+    const black=p(L,0.5), white=p(L,99.2);
+    const den=(white-black)||1e-9;
+    const asinh = (x)=>{ const k=10; return Math.asinh(k*clamp01(x))/Math.asinh(k); };
+
+    for(let i=0;i<w*h;i++){
+      let v=(L[i]-black)/den;
+      v=clamp01(v);
+      if(stretchEl.value==="asinh") v=asinh(v);
+      const u=Math.round(v*255);
+      const j=i*4;
+      d[j]=u; d[j+1]=u; d[j+2]=u; d[j+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    lastPreviewCanvasReady = true;
+    btnPng.disabled = false;
+  }
+
+  // ---------- FITS writer (float32) ----------
+  function pad80(s){ return (s + " ".repeat(80)).slice(0,80); }
+  function card(key, value, comment=""){
+    let v = value;
+    if(typeof value==="string" && !value.startsWith("'")) v = `'${value}'`;
+    const left = (key.padEnd(8," ") + "= " + String(v).padStart(20," "));
+    const c = comment ? " / " + comment : "";
+    return pad80(left + c);
+  }
+  function fitsHeaderFor(w,h,isRGB){
+    const cards=[];
+    cards.push(pad80("SIMPLE  =                    T"));
+    cards.push(card("BITPIX",-32,"32-bit floating point"));
+    cards.push(card("NAXIS", isRGB?3:2));
+    cards.push(card("NAXIS1", w));
+    cards.push(card("NAXIS2", h));
+    if(isRGB) cards.push(card("NAXIS3", 3));
+    cards.push(pad80("END"));
+    let header = cards.join("");
+    const padLen = (2880 - (header.length % 2880)) % 2880;
+    header += " ".repeat(padLen);
+    return new TextEncoder().encode(header);
+  }
+  function float32ToBigEndianBytes(arr){
+    const buf=new ArrayBuffer(arr.length*4);
+    const dv=new DataView(buf);
+    for(let i=0;i<arr.length;i++) dv.setFloat32(i*4, arr[i], false);
+    return new Uint8Array(buf);
+  }
+  function downloadBlob(blob, filename){
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url; a.download=filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 5000);
+  }
+
+  // ---------- Decode all FITS to full-res frames ----------
+  async function decodeAll(){
+    const files=Array.from(fitsFiles.files||[]);
+    if(files.length<2) throw new Error("En az 2 FITS seç.");
+    setPill("Hazırlanıyor…");
+    setProg(1,"Okuma");
+    setStatus("FITS dosyaları decode ediliyor…","ok");
+
+    const parsed=[];
+    for(let i=0;i<files.length;i++){
+      setProg((i/files.length)*25,"Okuma");
+      const buf=await files[i].arrayBuffer();
+      parsed.push({file:files[i], ...fitsRead(buf)});
+      await new Promise(requestAnimationFrame);
+    }
+
+    fullW=parsed[0].w; fullH=parsed[0].h;
+    for(const p of parsed){
+      if(p.w!==fullW||p.h!==fullH) throw new Error(`Boyut uyumsuz: ${p.file.name}`);
+    }
+
+    // normalize to frames
+    setProg(28,"Debayer/Format");
+    const frames=[];
+    for(let i=0;i<parsed.length;i++){
+      const p=parsed[i];
+      if(p.mode==="rgbcube"){
+        frames.push({R:p.R,G:p.G,B:p.B});
+        continue;
+      }
+      const pat = resolvePattern(p.bayer);
+      if(pat){
+        const rgb=debayerBilinear(p.mono, fullW, fullH, pat);
+        frames.push({R:rgb.R,G:rgb.G,B:rgb.B});
+      } else {
+        frames.push({R:p.mono,G:null,B:null});
+      }
+      await new Promise(requestAnimationFrame);
+    }
+
+    const colorAll = frames.every(f=>f.G && f.B);
+    const monoAll  = frames.every(f=>!f.G && !f.B);
+    if(!(colorAll||monoAll)) throw new Error("Karışık input: bazı frame RGB bazıları mono. Debayer ayarını standardize et.");
+    isColor=colorAll;
+
+    parsedFrames = frames;
+
+    setProg(35,"Hazır");
+    setPill("Hazır","ok");
+    setStatus(`Decode OK: ${frames.length} frame | ${isColor?"RGB":"MONO"} | ${fullW}x${fullH}`,"ok");
+    btnPreview.disabled = false;
+    btnExport.disabled  = false;
+  }
+
+  // ---------- Compute shifts using preview-scaled NCC ----------
+  async function computeShifts(frames, scale, maxShiftPreview){
+    const n=frames.length;
+    const shifts = new Array(n).fill(0).map(()=>({dx:0,dy:0,score:1}));
+
+    if(alignEl.value!=="on") return shifts;
+    setProg(40,"Registration (preview)");
+    const ds=scale;
+
+    // Build preview luma for ref
+    const ref = frames[0];
+    const refR = downscaleChannel(ref.R, fullW, fullH, ds);
+    const refG = ref.G ? downscaleChannel(ref.G, fullW, fullH, ds) : null;
+    const refB = ref.B ? downscaleChannel(ref.B, fullW, fullH, ds) : null;
+    const refLum = downsampleLuma(refR.arr, refG?.arr, refB?.arr, refR.w, refR.h);
+
+    for(let i=1;i<n;i++){
+      const pct = 40 + (i/(n-1))*20;
+      setProg(pct,"Registration (preview)");
+      const cur=frames[i];
+      const curR = downscaleChannel(cur.R, fullW, fullH, ds);
+      const curG = cur.G ? downscaleChannel(cur.G, fullW, fullH, ds) : null;
+      const curB = cur.B ? downscaleChannel(cur.B, fullW, fullH, ds) : null;
+      const curLum = downsampleLuma(curR.arr, curG?.arr, curB?.arr, curR.w, curR.h);
+
+      const sh = findShiftNCC(refLum, curLum, curR.w, curR.h, maxShiftPreview);
+      // scale shifts back to full-res pixels
+      shifts[i] = { dx: Math.round(sh.dx*ds), dy: Math.round(sh.dy*ds), score: sh.score };
+
+      await new Promise(requestAnimationFrame);
+    }
+    return shifts;
+  }
+
+  // ---------- Preview stack ----------
+  async function doPreview(){
+    if(!parsedFrames) await decodeAll();
+
+    setPill("Preview…");
+    setProg(36,"Preview hazırlık");
+    setStatus("Preview stack başlıyor…","ok");
+    btnPreview.disabled = true;
+    btnExport.disabled = true;
+    btnPng.disabled = true;
+    lastPreviewCanvasReady = false;
+
+    const scale = Number(previewScaleEl.value);
+    const maxShift = Number(maxShiftEl.value);
+
+    const shifts = await computeShifts(parsedFrames, scale, maxShift);
+
+    // downscale all frames once
+    setProg(62,"Integration (preview)");
+    const framesD = parsedFrames.map(f => {
+      const r = downscaleChannel(f.R, fullW, fullH, scale);
+      const g = f.G ? downscaleChannel(f.G, fullW, fullH, scale) : null;
+      const b = f.B ? downscaleChannel(f.B, fullW, fullH, scale) : null;
+      return { R:r.arr, G:g?.arr||null, B:b?.arr||null, w:r.w, h:r.h };
+    });
+
+    const pw = framesD[0].w, ph=framesD[0].h;
+
+    // shifts in preview pixels (use raw NCC shift)
+    // we recompute preview shifts from full-res shifts / scale
+    const shiftsP = shifts.map(s => ({ dx: Math.round(s.dx/scale), dy: Math.round(s.dy/scale), score:s.score }));
+
+    const method = methodEl.value;
+
+    const integrate = (getter) => {
+      if(method==="median") return integrateMedianShifted(framesD, pw, ph, shiftsP, getter);
+      return integrateMeanShifted(framesD, pw, ph, shiftsP, getter);
+    };
+
+    if(isColor){
+      const R = integrate(f=>f.R);
+      const G = integrate(f=>f.G);
+      const B = integrate(f=>f.B);
+      setProg(92,"Render (preview)");
+      renderPreviewRGB(R,G,B,pw,ph);
+      metaEl.textContent = `PREVIEW | ${pw}x${ph} | scale=1/${scale} | align=${alignEl.value} | method=${method}`;
+    } else {
+      const L = integrate(f=>f.R);
+      setProg(92,"Render (preview)");
+      renderPreviewMono(L,pw,ph);
+      metaEl.textContent = `PREVIEW | ${pw}x${ph} | scale=1/${scale} | align=${alignEl.value} | method=${method}`;
+    }
+
+    setProg(100,"Tamam");
+    setPill("Preview hazır","ok");
+    setStatus("Preview hazır. Full export ile linear FITS alıp PixInsight’te post yap.","ok");
+
+    btnPreview.disabled = false;
+    btnExport.disabled = false;
+  }
+
+  // ---------- Full export (linear FITS float32) ----------
+  async function doExport(){
+    if(!parsedFrames) await decodeAll();
+
+    setPill("Export…");
+    setProg(36,"Hazırlık");
+    setStatus("Full-res integration + FITS export başlıyor…","ok");
+    btnPreview.disabled = true;
+    btnExport.disabled = true;
+
+    const scale = Number(previewScaleEl.value); // registration preview scale
+    const maxShift = Number(maxShiftEl.value);
+
+    const shifts = await computeShifts(parsedFrames, scale, maxShift);
+
+    const method = methodEl.value;
+    setProg(62,"Integration (full-res)");
+
+    const integrateFull = (getter) => {
+      if(method==="median") return integrateMedianShifted(parsedFrames, fullW, fullH, shifts, getter);
+      return integrateMeanShifted(parsedFrames, fullW, fullH, shifts, getter);
+    };
+
+    let headerBytes=null;
+    let payloadParts=[];
+
+    if(isColor){
+      const R = integrateFull(f=>f.R);
+      setProg(74,"Integrate G");
+      const G = integrateFull(f=>f.G);
+      setProg(86,"Integrate B");
+      const B = integrateFull(f=>f.B);
+
+      headerBytes = fitsHeaderFor(fullW, fullH, true);
+      payloadParts = [
+        headerBytes,
+        float32ToBigEndianBytes(R),
+        float32ToBigEndianBytes(G),
+        float32ToBigEndianBytes(B)
+      ];
+    } else {
+      const L = integrateFull(f=>f.R);
+      headerBytes = fitsHeaderFor(fullW, fullH, false);
+      payloadParts = [ headerBytes, float32ToBigEndianBytes(L) ];
+    }
+
+    // pad data to 2880 boundary
+    const blob = new Blob(payloadParts, {type:"application/fits"});
+    const pad = (2880 - (blob.size % 2880)) % 2880;
+    const finalBlob = pad ? new Blob([blob, new Uint8Array(pad)], {type:"application/fits"}) : blob;
+
+    setProg(98,"Download");
+    const ts = new Date().toISOString().replaceAll(":","-");
+    const fn = `integrated_${isColor?"RGB":"MONO"}_${fullW}x${fullH}_${ts}.fits`;
+    downloadBlob(finalBlob, fn);
+
+    setProg(100,"Tamam");
+    setPill("Export tamam","ok");
+    setStatus(`Export tamam: ${fn}\nPixInsight’te ScreenTransferFunction + HistogramTransformation ile post’a devam.`,"ok");
+
+    btnPreview.disabled = false;
+    btnExport.disabled = false;
+  }
+
+  // ---------- PNG download for preview ----------
+  btnPng.addEventListener("click", () => {
+    if(!lastPreviewCanvasReady) return;
+    const a=document.createElement("a");
+    a.href=cv.toDataURL("image/png");
+    const ts=new Date().toISOString().replaceAll(":","-");
+    a.download=`preview_${ts}.png`;
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+
+  // ---------- UI ----------
+  fitsFiles.addEventListener("change", () => {
+    parsedFrames=null;
+    btnPreview.disabled = (fitsFiles.files?.length||0) < 2;
+    btnExport.disabled  = (fitsFiles.files?.length||0) < 2;
+    btnPng.disabled     = true;
+    lastPreviewCanvasReady = false;
+    setStatus((fitsFiles.files?.length||0) ? "Dosyalar seçildi. Preview veya Export başlat." : "", "ok");
+  });
+
+  btnPreview.addEventListener("click", async () => {
+    try{ await doPreview(); } catch(e){ setPill("Hata","err"); setStatus(String(e?.message||e),"err"); setProg(0,""); btnPreview.disabled=false; btnExport.disabled=false; }
+  });
+
+  btnExport.addEventListener("click", async () => {
+    try{ await doExport(); } catch(e){ setPill("Hata","err"); setStatus(String(e?.message||e),"err"); setProg(0,""); btnPreview.disabled=false; btnExport.disabled=false; }
+  });
+
+  // Boot
+  setPill("Hazır");
+  setProg(0,"");
+})();
+</script>
+</body>
+</html>
